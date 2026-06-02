@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+        python-version: ["3.10", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Configure native build
+        run: cmake -S csrc -B csrc/build-ci
+
+      - name: Build native libraries
+        run: cmake --build csrc/build-ci --config Release --parallel
+
+      - name: Copy Windows native libraries
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Copy-Item csrc\build-ci\Release\libop64.dll openpave\libop64.dll -Force
+          Copy-Item csrc\build-ci\Release\fem3d.dll openpave\fem3d.dll -Force
+
+      - name: Copy macOS native libraries
+        if: runner.os == 'macOS'
+        run: |
+          cp csrc/build-ci/libop.dylib openpave/libop.dylib
+          cp csrc/build-ci/libfem3d.dylib openpave/libfem3d.dylib
+
+      - name: Install package
+        run: python -m pip install -e ".[dev]"
+
+      - name: Run tests
+        run: python -m pytest -q
+

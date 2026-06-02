@@ -1,0 +1,25 @@
+OpenPave Python - Attribution Notice
+
+This repository includes source code derived from the OpenPave.org C++
+calculation engines.
+
+Original software:
+  OpenPave source code
+  Upstream repository: https://github.com/openpave/src
+  Initial Developer of the Original Software: Jeremy Lea
+  Portions Copyright (C) 2006-2022 OpenPave.org
+  Original contributor notices are preserved in the source files.
+
+Additional modifications and packaging in this repository:
+  Contributor: Peter Primusz / Péter Primusz
+  Contributions:
+    - Modern CMake build support for Windows and macOS.
+    - Python ctypes bindings for the OpenPave C API.
+    - High-level Python pavement analysis API.
+    - Native heat-transfer wrapper validation and examples.
+    - Packaging, examples, smoke tests, and GitHub CI setup.
+
+The original C++ code remains governed by the Academic Development and
+Distribution License (ADDL) Version 1.0. This notice is intended to preserve
+attribution and clarify the scope of later contributions; it does not remove
+or replace any original copyright, license, or attribution notice.

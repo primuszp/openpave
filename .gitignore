@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.venv/
+venv/
+build/
+dist/
+
+# Native build outputs
+csrc/build*/
+*.obj
+*.o
+*.a
+*.lib
+*.exp
+*.pdb
+*.bak
+
+# Bundled native binaries built locally
+openpave/*.dll
+openpave/*.dylib
+openpave/*.so
+openpave/.opconfig.out
+
+# Local/editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

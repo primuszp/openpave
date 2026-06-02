@@ -1,0 +1,8 @@
+include README.md
+include BUILD.md
+include LICENSE
+include NOTICE
+recursive-include csrc *.h *.cpp CMakeLists.txt
+recursive-include examples *.py *.png
+recursive-exclude * __pycache__ *.py[cod]
+recursive-exclude csrc build* CMakeCache.txt cmake_install.cmake Makefile

@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openpave"
+version = "1.1.0"
+description = "Python bindings for OpenPave pavement analysis library"
+readme = "README.md"
+license = {text = "Academic Development and Distribution License Version 1.0"}
+authors = [
+    {name = "OpenPave.org"}
+]
+maintainers = [
+    {name = "Péter Primusz"}
+]
+requires-python = ">=3.8"
+dependencies = [
+    "numpy>=1.20.0",
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: C++",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: MacOS",
+    "Topic :: Scientific/Engineering",
+]
+
+[project.urls]
+Homepage = "https://openpave.org"
+Upstream = "https://github.com/openpave/src"
+
+[project.optional-dependencies]
+dev = [
+    "build>=1.2",
+    "pytest>=7.0",
+    "pandas>=1.3",
+    "matplotlib>=3.4",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["openpave*"]
+
+[tool.setuptools.package-data]
+openpave = ["*.dylib", "*.dll", "*.so"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
