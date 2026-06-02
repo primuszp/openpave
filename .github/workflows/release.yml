@@ -70,7 +70,7 @@ jobs:
 
   macos:
     name: macOS universal2
-    runs-on: macos-13
+    runs-on: macos-14
 
     steps:
       - uses: actions/checkout@v4
@@ -136,4 +136,3 @@ jobs:
           generate_release_notes: true
           draft: false
           prerelease: false
-
