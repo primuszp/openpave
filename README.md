@@ -215,6 +215,25 @@ python -m pytest -q
 python -m compileall -q openpave examples tests
 ```
 
+## Releases
+
+GitHub releases are produced by the `Release` workflow.
+
+Create and push a tag:
+
+```bash
+git tag v1.1.0
+git push origin v1.1.0
+```
+
+The workflow builds and publishes:
+
+- `openpave-<version>-windows-x64.zip`
+- `openpave-<version>-macos-universal2.zip`
+
+Each ZIP includes the Python package, native libraries for that platform,
+examples, tests, C++ source code, `LICENSE`, and `NOTICE`.
+
 ## GitHub Upload Checklist
 
 Before pushing a public repository:
@@ -231,4 +250,3 @@ Before pushing a public repository:
 Original OpenPave source repository:
 
 https://github.com/openpave/src
-

@@ -1,0 +1,139 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, for example v1.1.0"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  RELEASE_VERSION: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  windows:
+    name: Windows x64
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Configure native build
+        run: cmake -S csrc -B csrc/build-release
+
+      - name: Build native libraries
+        run: cmake --build csrc/build-release --config Release --parallel
+
+      - name: Copy native libraries into package
+        shell: pwsh
+        run: |
+          Copy-Item csrc\build-release\Release\libop64.dll openpave\libop64.dll -Force
+          Copy-Item csrc\build-release\Release\fem3d.dll openpave\fem3d.dll -Force
+
+      - name: Install and test
+        run: |
+          python -m pip install -e ".[dev]"
+          python -m pytest -q
+
+      - name: Create release package
+        shell: pwsh
+        run: |
+          $name = "openpave-$env:RELEASE_VERSION-windows-x64"
+          $stage = "dist-release\$name"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+
+          Copy-Item README.md, LICENSE, NOTICE, BUILD.md, MANIFEST.in, pyproject.toml, .gitattributes, .gitignore $stage
+          Copy-Item openpave, csrc, examples, tests -Destination $stage -Recurse
+
+          Get-ChildItem $stage -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
+          Get-ChildItem $stage -Recurse -Directory -Filter .pytest_cache | Remove-Item -Recurse -Force
+          Get-ChildItem $stage -Recurse -Directory -Filter build-release | Remove-Item -Recurse -Force
+          Get-ChildItem $stage -Recurse -File -Include *.pyc,*.pyo,*.obj,*.lib,*.exp,*.pdb | Remove-Item -Force
+
+          Compress-Archive -Path $stage -DestinationPath "dist-release\$name.zip" -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openpave-${{ env.RELEASE_VERSION }}-windows-x64
+          path: dist-release/*.zip
+
+  macos:
+    name: macOS universal2
+    runs-on: macos-13
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Configure native build
+        run: cmake -S csrc -B csrc/build-release -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+
+      - name: Build native libraries
+        run: cmake --build csrc/build-release --config Release --parallel
+
+      - name: Copy native libraries into package
+        run: |
+          cp csrc/build-release/libop.dylib openpave/libop.dylib
+          cp csrc/build-release/libfem3d.dylib openpave/libfem3d.dylib
+          file openpave/libop.dylib
+          file openpave/libfem3d.dylib
+
+      - name: Install and test
+        run: |
+          python -m pip install -e ".[dev]"
+          python -m pytest -q
+
+      - name: Create release package
+        run: |
+          name="openpave-${RELEASE_VERSION}-macos-universal2"
+          stage="dist-release/${name}"
+          mkdir -p "${stage}"
+
+          cp README.md LICENSE NOTICE BUILD.md MANIFEST.in pyproject.toml .gitattributes .gitignore "${stage}/"
+          cp -R openpave csrc examples tests "${stage}/"
+
+          find "${stage}" -type d \( -name "__pycache__" -o -name ".pytest_cache" -o -name "build-release" \) -prune -exec rm -rf {} +
+          find "${stage}" -type f \( -name "*.pyc" -o -name "*.pyo" -o -name "*.o" -o -name "*.a" \) -delete
+
+          ditto -c -k --sequesterRsrc --keepParent "${stage}" "dist-release/${name}.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openpave-${{ env.RELEASE_VERSION }}-macos-universal2
+          path: dist-release/*.zip
+
+  publish:
+    name: Publish GitHub Release
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_VERSION }}
+          name: OpenPave Python ${{ env.RELEASE_VERSION }}
+          files: release-assets/*.zip
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+
