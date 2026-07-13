@@ -65,7 +65,7 @@ Legacy API (still available):
     ...     model.calculate(flags=LEMethod.DEFAULT)
     ...     result = model.result(0)
 
-Version: 1.1.0
+Version: 2.0.0
 License: Academic Development and Distribution License Version 1.0
 """
 
@@ -82,8 +82,10 @@ from .heat_transfer import HeatTransfer
 from .exceptions import OpenpaveError
 from .flags import LEMethod, LEOpt
 from .fem3d import Fem3DModel
+from .api import OpenPave, Units, Results, ResultUnits
+from .fields import Grid2D, Field2D, FieldResults
 
-__version__ = "1.1.0"
+__version__ = "2.0.0"
 __author__ = "openpave.org"
 __all__ = [
     # High-level API - Structural
@@ -110,4 +112,12 @@ __all__ = [
     "LEMethod",
     "LEOpt",
     "Fem3DModel",
+    # Compact BISAR-style API
+    "OpenPave",
+    "Units",
+    "Results",
+    "ResultUnits",
+    "Grid2D",
+    "Field2D",
+    "FieldResults",
 ]

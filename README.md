@@ -14,10 +14,11 @@ The original C++ source files retain their copyright, license headers, and attri
 
 Additional work in this repository by Péter Primusz:
 
-- Modern CMake build support for Windows and macOS.
+- Modern CMake build support for Windows, macOS, and Linux.
 - Python `ctypes` wrapper around the native OpenPave C API.
 - High-level Python API for pavement structures, loads, results, and convenience calculations.
-- Native library loading improvements for Windows and macOS.
+- Native library loading improvements for Windows, macOS, and Linux.
+- Correct multi-interface partial-bond solution and BISAR regression benchmarks.
 - Heat-transfer wrapper validation and examples.
 - Packaging, examples, smoke tests, and GitHub CI preparation.
 
@@ -32,13 +33,17 @@ The license requires that notices and attribution for the Initial Developer and 
 ## Features
 
 - Layered elastic pavement response calculations.
+- Independent `0.0 .. 1.0` bond factors at every finite-layer interface.
+- Compact BISAR-style `OpenPave` API with SI and imperial unit systems.
+- 2D stress, strain, displacement, deflection, and principal-value fields.
+- Separate optional Matplotlib visualization layer.
 - Backcalculation from measured deflection data.
 - Named Python result access instead of raw 27-column arrays.
 - Fluent high-level `Pavement` API.
 - Low-level C API wrappers for compatibility.
 - Native heat-transfer wrapper using OpenPave `FEMthermal`.
 - Experimental FEM3D C API wrapper.
-- Windows and macOS native build instructions.
+- Windows, macOS, and Linux native build instructions.
 - GitHub Actions smoke test workflow.
 
 ## Repository Layout
@@ -46,6 +51,9 @@ The license requires that notices and attribution for the Initial Developer and 
 ```text
 openpave/
   __init__.py
+  api.py               Compact BISAR-style API and unit conversion
+  fields.py            Solver-independent 2D grids and fields
+  plotting.py          Optional Matplotlib visualization layer
   pavement.py          High-level pavement model API
   layered_elastic.py   Low-level layered elastic wrapper
   heat_transfer.py     Native OpenPave heat-transfer wrapper
@@ -107,6 +115,54 @@ cp csrc/build-macos/libfem3d.dylib openpave/libfem3d.dylib
 For universal macOS binaries and MinGW notes, see [BUILD.md](BUILD.md).
 
 ## Quick Start
+
+The recommended compact API uses MPa, mm, kN in SI mode. The last layer is a
+half-space. `interface_bond` belongs to the interface below the layer:
+`1.0` is fully bonded and `0.0` is the frictionless limit.
+
+```python
+from openpave import OpenPave
+
+model = (
+    OpenPave("SI")
+    .add_layer(5000, 0.35, 100, interface_bond=0.8, name="Asphalt")
+    .add_layer(1000, 0.35, 150, interface_bond=0.5, name="Base")
+    .add_layer(300, 0.40, 250, interface_bond=0.2, name="Subbase")
+    .add_layer(80, 0.45, name="Subgrade")
+    .add_load(40, 150)  # kN, mm
+    .add_position(1, 0, 0, 99)
+)
+
+result = model.analyze()
+print(result.deflections)           # mm
+print(result.stresses.zz)           # MPa
+print(result.strains.xx)            # dimensionless
+print(result.principal_stresses.one)  # OpenPave extra
+```
+
+Use `OpenPave("imperial")` for psi, inch, and pound inputs. Deflections are
+returned in mils, displacements in inches, and stresses in psi.
+
+### Two-dimensional fields
+
+```python
+import numpy as np
+from openpave import Grid2D
+from openpave.plotting import plot_field
+
+grid = Grid2D.xz(np.linspace(-900, 900, 181), np.linspace(0, 900, 151))
+fields = model.analyze_grid(grid)
+ax = plot_field(fields.strain.xx, model=model)
+ax.figure.savefig("strain_xx.png", dpi=180)
+```
+
+The plotting module is optional: install it with `python -m pip install
+"openpave[plot]"`. It does not participate in the numerical solution.
+
+![Twin-wheel longitudinal strain section](docs/interface_bonding_strain.png)
+
+The earlier `Pavement` API remains available for existing examples and for
+direct access to the native engine:
 
 ```python
 import numpy as np
@@ -215,6 +271,13 @@ python -m pytest -q
 python -m compileall -q openpave examples tests
 ```
 
+The regression suite exercises every interface independently and in
+combination. Against BISAR, the fully bonded benchmark agrees within 0.02%.
+At frictionless endpoints the largest observed vertical-displacement
+difference is about 8%; OpenPave and BISAR do not use the same continuous
+interface parameterization. Run `python examples/compare_bisar.py` to print
+the checked endpoint comparison.
+
 ## Releases
 
 GitHub releases are produced by the `Release` workflow.
@@ -222,14 +285,15 @@ GitHub releases are produced by the `Release` workflow.
 Create and push a tag:
 
 ```bash
-git tag v1.1.0
-git push origin v1.1.0
+git tag v2.0.0
+git push origin v2.0.0
 ```
 
 The workflow builds and publishes:
 
 - `openpave-<version>-windows-x64.zip`
 - `openpave-<version>-macos-universal2.zip`
+- `openpave-<version>-linux-x86_64.zip`
 
 Each ZIP includes the Python package, native libraries for that platform,
 examples, tests, C++ source code, `LICENSE`, and `NOTICE`.

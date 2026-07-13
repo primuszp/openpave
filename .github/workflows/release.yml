@@ -54,7 +54,7 @@ jobs:
           New-Item -ItemType Directory -Force $stage | Out-Null
 
           Copy-Item README.md, LICENSE, NOTICE, BUILD.md, MANIFEST.in, pyproject.toml, .gitattributes, .gitignore $stage
-          Copy-Item openpave, csrc, examples, tests -Destination $stage -Recurse
+          Copy-Item openpave, csrc, examples, tests, docs -Destination $stage -Recurse
 
           Get-ChildItem $stage -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
           Get-ChildItem $stage -Recurse -Directory -Filter .pytest_cache | Remove-Item -Recurse -Force
@@ -104,7 +104,7 @@ jobs:
           mkdir -p "${stage}"
 
           cp README.md LICENSE NOTICE BUILD.md MANIFEST.in pyproject.toml .gitattributes .gitignore "${stage}/"
-          cp -R openpave csrc examples tests "${stage}/"
+          cp -R openpave csrc examples tests docs "${stage}/"
 
           find "${stage}" -type d \( -name "__pycache__" -o -name ".pytest_cache" -o -name "build-release" \) -prune -exec rm -rf {} +
           find "${stage}" -type f \( -name "*.pyc" -o -name "*.pyo" -o -name "*.o" -o -name "*.a" \) -delete
@@ -116,9 +116,58 @@ jobs:
           name: openpave-${{ env.RELEASE_VERSION }}-macos-universal2
           path: dist-release/*.zip
 
+  linux:
+    name: Linux x86_64
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Configure native build
+        run: cmake -S csrc -B csrc/build-release -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build native libraries
+        run: cmake --build csrc/build-release --config Release --parallel
+
+      - name: Copy native libraries into package
+        run: |
+          cp csrc/build-release/libop.so openpave/libop.so
+          cp csrc/build-release/libfem3d.so openpave/libfem3d.so
+          file openpave/libop.so
+          file openpave/libfem3d.so
+
+      - name: Install and test
+        run: |
+          python -m pip install -e ".[dev]"
+          python -m pytest -q
+
+      - name: Create release package
+        run: |
+          name="openpave-${RELEASE_VERSION}-linux-x86_64"
+          stage="dist-release/${name}"
+          mkdir -p "${stage}"
+
+          cp README.md LICENSE NOTICE BUILD.md MANIFEST.in pyproject.toml .gitattributes .gitignore "${stage}/"
+          cp -R openpave csrc examples tests docs "${stage}/"
+
+          find "${stage}" -type d \( -name "__pycache__" -o -name ".pytest_cache" -o -name "build-release" \) -prune -exec rm -rf {} +
+          find "${stage}" -type f \( -name "*.pyc" -o -name "*.pyo" -o -name "*.o" -o -name "*.a" \) -delete
+
+          cd dist-release
+          zip -qr "${name}.zip" "${name}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openpave-${{ env.RELEASE_VERSION }}-linux-x86_64
+          path: dist-release/*.zip
+
   publish:
     name: Publish GitHub Release
-    needs: [windows, macos]
+    needs: [windows, macos, linux]
     runs-on: ubuntu-latest
 
     steps:

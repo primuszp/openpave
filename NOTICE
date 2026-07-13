@@ -13,7 +13,7 @@ Original software:
 Additional modifications and packaging in this repository:
   Contributor: Peter Primusz / Péter Primusz
   Contributions:
-    - Modern CMake build support for Windows and macOS.
+    - Modern CMake build support for Windows, macOS, and Linux.
     - Python ctypes bindings for the OpenPave C API.
     - High-level Python pavement analysis API.
     - Native heat-transfer wrapper validation and examples.

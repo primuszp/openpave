@@ -777,7 +777,136 @@ stoppingpoints(unsigned nbz, double a, double r,
 }
 
 /*
- * This build the ABCD matrix, based on the structure.
+ * Build the integration constants by solving all interface equations at
+ * once.  The recursive transfer used for fully bonded layers becomes
+ * singular when more than one interface permits slip; historically that
+ * produced NaNs or made only one imperfect interface usable.
+ */
+static bool
+buildabcd_slip(double m, unsigned nl, const double * h,
+	      const double * v, const double * E, const double * f,
+	      double (* __restrict ABCD)[4]) noexcept
+{
+	const unsigned n = 4*nl;
+	memset(ABCD,0,sizeof(double)*n);
+	if (m <= 0.0 || nl == 0)
+		return true;
+
+	try {
+		autodelete<double> A(new double[n*n]);
+		autodelete<double> b(new double[n]);
+		memset(A,0,sizeof(double)*n*n);
+		memset(b,0,sizeof(double)*n);
+		auto a = [&A,n](unsigned row, unsigned col) -> double & {
+			return A[row*n+col];
+		};
+
+		unsigned il = nl-1;
+		const unsigned last_col = 4*il;
+		const unsigned last_row = n-4;
+		if (h[il] > 0.0) {
+			const double z = h[il];
+			const double vv = v[il];
+			const double slip = f[il];
+			const double spring = m*E[il]*(slip-1)/(1+vv);
+			const double decay = exp(-2*m*z);
+
+			a(last_row,last_col) = m*(spring+slip);
+			a(last_row,last_col+1) = (m*z+2*vv)*spring+slip*(1+m*z);
+			a(last_row,last_col+2) = m*(spring-slip)*decay;
+			a(last_row,last_col+3) = ((m*z-2*vv)*spring
+				+ slip*(1-m*z))*decay;
+			a(last_row+1,last_col) = m;
+			a(last_row+1,last_col+1) = m*z+2*(2*vv-1);
+			a(last_row+1,last_col+2) = m*decay;
+			a(last_row+1,last_col+3) = (m*z-2*(2*vv-1))*decay;
+		} else {
+			a(last_row,last_col) = 1.0;
+			a(last_row+1,last_col+1) = 1.0;
+		}
+
+		for (il = nl-1; il > 0; --il) {
+			const unsigned row = 4*(il-1);
+			const unsigned upper = 4*(il-1);
+			const unsigned lower = 4*il;
+			const double z = h[il-1];
+			// The equations contain slip as a multiplier on both sides.  At
+			// exactly zero the assembled matrix loses rank even though the
+			// frictionless limit is finite. Values at and below 1e-3 have
+			// converged to that limit for this formulation, so use the stable
+			// limiting value in the matrix.
+			const double slip = std::max(f[il-1],1e-3);
+			const double v1 = v[il-1];
+			const double v2 = v[il];
+			const double K = ((1+v2)*E[il-1])/((1+v1)*E[il]);
+			const double spring = E[il-1]*m*(1-slip)/(1+v1);
+			const double mz = m*z;
+			const double decay = exp(-2*mz);
+
+			a(row,upper) = m;
+			a(row,upper+1) = mz+2*v1-1;
+			a(row,upper+2) = -m*decay;
+			a(row,upper+3) = (-mz+2*v1-1)*decay;
+			a(row,lower) = -m;
+			a(row,lower+1) = -(mz+2*v2-1);
+			a(row,lower+2) = m*decay;
+			a(row,lower+3) = (mz-2*v2+1)*decay;
+
+			a(row+1,upper) = m;
+			a(row+1,upper+1) = mz+2*v1;
+			a(row+1,upper+2) = m*decay;
+			a(row+1,upper+3) = (mz-2*v1)*decay;
+			a(row+1,lower) = -m;
+			a(row+1,lower+1) = -(mz+2*v2);
+			a(row+1,lower+2) = -m*decay;
+			a(row+1,lower+3) = (-mz+2*v2)*decay;
+
+			// Scale these two equations by exp(-2*mz) while assembling
+			// them, avoiding the exponentially growing coefficients of the
+			// original formulation.
+			a(row+2,upper) = m*(spring+slip);
+			a(row+2,upper+1) = (spring*(mz+2*v1)
+				+ slip*(1+mz));
+			a(row+2,upper+2) = m*(spring-slip)*decay;
+			a(row+2,upper+3) = (spring*(mz-2*v1)
+				+ slip*(1-mz))*decay;
+			a(row+2,lower) = -m*K*slip;
+			a(row+2,lower+1) = -(1+mz)*K*slip;
+			a(row+2,lower+2) = m*K*slip*decay;
+			a(row+2,lower+3) = -(1-mz)*K*slip*decay;
+
+			a(row+3,upper) = m;
+			a(row+3,upper+1) = mz+4*v1-2;
+			a(row+3,upper+2) = m*decay;
+			a(row+3,upper+3) = (mz-4*v1+2)*decay;
+			a(row+3,lower) = -m*K;
+			a(row+3,lower+1) = -(mz+4*v2-2)*K;
+			a(row+3,lower+2) = -m*K*decay;
+			a(row+3,lower+3) = -(mz-4*v2+2)*K*decay;
+		}
+
+		// Surface shear and normal-stress boundary conditions.
+		a(n-2,0) = m;
+		a(n-2,1) = 2*v[0];
+		a(n-2,2) = m;
+		a(n-2,3) = -2*v[0];
+		a(n-1,0) = m;
+		a(n-1,1) = 2*v[0]-1;
+		a(n-1,2) = -m;
+		a(n-1,3) = 2*v[0]-1;
+		b[n-1] = 1/(m*m);
+
+		equ_gauss(n,A,b,&ABCD[0][0]);
+		return true;
+	} catch (const std::exception &) {
+		memset(ABCD,0,sizeof(double)*n);
+		return false;
+	}
+}
+
+/*
+ * This builds the ABCD matrix based on the structure.  The fast recursive
+ * path is retained for the common fully bonded case.
  */
 static void
 buildabcd(double m, unsigned nl, const double * h,
@@ -786,13 +915,23 @@ buildabcd(double m, unsigned nl, const double * h,
 	      double (* __restrict ABCD)[4]) noexcept
 {
 	unsigned i, j, il;
-	double B1[2][4], X[4][4], F[4][4], D[4][4];
+	double B1[2][4], X[4][4], D[4][4];
 	double CDi[4] = {0, 0, 0, 0};
 	double mi = 1.0/m;
+	bool has_slip = false;
 
 	memset(ABCD,0,sizeof(double)*nl*4);
 	if (m <= 0.0)
 		return;
+	for (il = 0; il+1 < nl; ++il)
+		has_slip = has_slip || f[il] < 1.0;
+	if (has_slip && m*h[0] < 20.0) {
+		if (buildabcd_slip(m,nl,h,v,E,f,ABCD))
+			return;
+	}
+	// At wavelengths much shorter than the top-layer thickness, lower
+	// interfaces cannot influence the surface-load response.  The bonded
+	// recursive solution is the stable asymptotic form for that tail.
 	// We start at the last layer...
 	il = nl-1;
 	memset(&R[il][0][0],0,8*sizeof(double));
@@ -835,21 +974,6 @@ buildabcd(double m, unsigned nl, const double * h,
 			+ 2*K*v1)*mi;
 		X[1][2] = 2*m*(K-1);
 		X[3][0] = 2*m*(1-K);
-		if (f[il-1] != 1.0) {
-			double s = E[il-1]*(1-f[il-1])/(1+v1);
-			double r1 = (t1+2*v1-1)*s;
-			double r2 = (t1-2*v1+1)*s;
-			double r3 =  t1+2*v1;
-			double r4 =  t1-2*v1;
-			F[0][0] = r1;   F[0][1] = r1*r3*mi;
-			F[0][2] = r1;   F[0][3] = r1*r4*mi;
-			F[1][0] = -s*m; F[1][1] = -s*r3;
-			F[1][2] = -s*m; F[1][3] = -s*r4;
-			F[2][0] = r2;   F[2][1] = r2*r3*mi;
-			F[2][2] = r2;   F[2][3] = r2*r4*mi;
-			F[3][0] = -s*m; F[3][1] = -s*r3;
-			F[3][2] = -s*m; F[3][3] = -s*r4;
-		}
 		for (i = 0; i < 2; i++) {
 			for (j = 0; j < 2; j++) {
 				D[i][j] = D[i+2][j+2] = 1.0;
@@ -857,25 +981,12 @@ buildabcd(double m, unsigned nl, const double * h,
 				D[i+2][j] = (t2<MAX_EXP?exp(t2):DBL_MAX);
 			}
 		}
-		if (f[il-1] == 1.0) {
-			double t3 = 1.0/(4*v1-4);
-			for (i = 0; i < 4; i++) {
-				R[il-1][i][0] = R[il-1][i][1] = 0.0;
-				for (j = 0; j < 4; j++) {
-					R[il-1][i][0] += D[i][j]*(X[i][j]*R[il][j][0])*t3;
-					R[il-1][i][1] += D[i][j]*(X[i][j]*R[il][j][1])*t3;
-				}
-			}
-		} else {
-			double t3 = 1.0/(4*v1-4)/f[il-1];
-			for (i = 0; i < 4; i++) {
-				R[il-1][i][0] = R[il-1][i][1] = 0.0;
-				for (j = 0; j < 4; j++) {
-					R[il-1][i][0] += D[i][j]*(f[il-1]*X[i][j]*R[il][j][0]
-						+ F[i][j]*R[il][j][0])*t3;
-					R[il-1][i][1] += D[i][j]*(f[il-1]*X[i][j]*R[il][j][1]
-						+ F[i][j]*R[il][j][1])*t3;
-				}
+		double t3 = 1.0/(4*v1-4);
+		for (i = 0; i < 4; i++) {
+			R[il-1][i][0] = R[il-1][i][1] = 0.0;
+			for (j = 0; j < 4; j++) {
+				R[il-1][i][0] += D[i][j]*(X[i][j]*R[il][j][0])*t3;
+				R[il-1][i][1] += D[i][j]*(X[i][j]*R[il][j][1])*t3;
 			}
 		}
 	}

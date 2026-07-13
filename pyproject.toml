@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openpave"
-version = "1.1.0"
+version = "2.0.0"
 description = "Python bindings for OpenPave pavement analysis library"
 readme = "README.md"
 license = {text = "Academic Development and Distribution License Version 1.0"}
@@ -14,15 +14,17 @@ authors = [
 maintainers = [
     {name = "Péter Primusz"}
 ]
-requires-python = ">=3.8"
+requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.20.0",
 ]
 classifiers = [
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
     "Programming Language :: C++",
     "Operating System :: Microsoft :: Windows",
     "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
     "Topic :: Scientific/Engineering",
 ]
 
@@ -35,6 +37,9 @@ dev = [
     "build>=1.2",
     "pytest>=7.0",
     "pandas>=1.3",
+    "matplotlib>=3.4",
+]
+plot = [
     "matplotlib>=3.4",
 ]
 

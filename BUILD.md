@@ -3,6 +3,18 @@
 Ez a projekt a C++ `libop` natív könyvtárat használja. A Python csomag a
 `openpave/` mappában található platformfüggő binárist tölti be.
 
+## Linux CMake build
+
+```bash
+cmake -S csrc -B csrc/build-linux -DCMAKE_BUILD_TYPE=Release
+cmake --build csrc/build-linux --config Release --parallel
+
+cp csrc/build-linux/libop.so openpave/libop.so
+cp csrc/build-linux/libfem3d.so openpave/libfem3d.so
+python -m pip install -e ".[dev]"
+python -m pytest -q
+```
+
 ## macOS CMake build
 
 ### Előfeltételek
