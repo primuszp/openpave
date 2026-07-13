@@ -1,189 +1,279 @@
-# OpenPave Python
+# OpenPave Python 2.0
 
-Python bindings and modern build support for the OpenPave pavement engineering calculation engines.
+Python API and cross-platform builds for the OpenPave pavement engineering
+engines. The package contains the original C++ layered-elastic,
+backcalculation, heat-transfer, and experimental FEM3D code, plus a compact
+Python interface for point calculations and two-dimensional result fields.
 
-This repository packages the original OpenPave C++ source code with a Python interface for layered elastic pavement analysis, backcalculation, heat transfer, and experimental FEM3D workflows.
+> **OpenPave 2.0 fixes layer-interface bonding.** Every interface between two
+> pavement layers can now have its own bond factor from `0.0` to `1.0`.
+> Multiple imperfect interfaces can be used in the same structure without the
+> NaN/singular results produced by the previous recursive implementation.
 
-## Attribution
+![Twin-wheel longitudinal strain section with three independently bonded interfaces](docs/interface_bonding_strain.png)
 
-The original OpenPave C++ calculation engines were developed by Jeremy Lea / OpenPave.org and are available from the upstream repository:
+## Capabilities
 
-https://github.com/openpave/src
+| Area | Available functionality |
+| --- | --- |
+| Layered elastic analysis | Multiple homogeneous isotropic layers, circular normal loads, multiple wheels, arbitrary evaluation points |
+| Interface bonding | Independent `0.0 ... 1.0` bond factor below every finite layer, including several imperfect interfaces at once |
+| Results | 3D displacement, six stress and strain components, principal stresses/strains, principal shear values, native 27-column result matrix |
+| Two-dimensional fields | XY maps at a fixed depth and X-depth sections for deflection, displacement, stress, strain, and principal values |
+| Units | SI (`MPa`, `mm`, `kN`) and imperial (`psi`, `in`, `lb`) facade |
+| Solvers | Default, fast, quick, Boussinesq/Odemark MET, numerical MET, and exact/reference methods |
+| Backcalculation | Layer modulus backcalculation from a measured deflection basin |
+| Thermal analysis | Native C++ `FEMthermal` wrapper and a separate Python convenience simulation |
+| FEM3D | Experimental native FEM3D model, mesh access, and element evaluation |
+| Visualization | Optional Matplotlib layer kept separate from the numerical API |
+| Platforms | Windows x64, macOS universal2 (Intel and Apple Silicon), and Linux x86_64 release packages |
 
-The original C++ source files retain their copyright, license headers, and attribution notices. This repository does not claim authorship of the original OpenPave engine.
-
-Additional work in this repository by Péter Primusz:
-
-- Modern CMake build support for Windows, macOS, and Linux.
-- Python `ctypes` wrapper around the native OpenPave C API.
-- High-level Python API for pavement structures, loads, results, and convenience calculations.
-- Native library loading improvements for Windows, macOS, and Linux.
-- Correct multi-interface partial-bond solution and BISAR regression benchmarks.
-- Heat-transfer wrapper validation and examples.
-- Packaging, examples, smoke tests, and GitHub CI preparation.
-
-## License
-
-OpenPave source code is distributed under the Academic Development and Distribution License (ADDL) Version 1.0.
-
-See [LICENSE](LICENSE) and [NOTICE](NOTICE).
-
-The license requires that notices and attribution for the Initial Developer and Contributors are preserved. If you distribute binaries or modified source, review the license obligations carefully, especially the source availability and academic publication clauses.
-
-## Features
-
-- Layered elastic pavement response calculations.
-- Independent `0.0 .. 1.0` bond factors at every finite-layer interface.
-- Compact BISAR-style `OpenPave` API with SI and imperial unit systems.
-- 2D stress, strain, displacement, deflection, and principal-value fields.
-- Separate optional Matplotlib visualization layer.
-- Backcalculation from measured deflection data.
-- Named Python result access instead of raw 27-column arrays.
-- Fluent high-level `Pavement` API.
-- Low-level C API wrappers for compatibility.
-- Native heat-transfer wrapper using OpenPave `FEMthermal`.
-- Experimental FEM3D C API wrapper.
-- Windows, macOS, and Linux native build instructions.
-- GitHub Actions smoke test workflow.
-
-## Repository Layout
-
-```text
-openpave/
-  __init__.py
-  api.py               Compact BISAR-style API and unit conversion
-  fields.py            Solver-independent 2D grids and fields
-  plotting.py          Optional Matplotlib visualization layer
-  pavement.py          High-level pavement model API
-  layered_elastic.py   Low-level layered elastic wrapper
-  heat_transfer.py     Native OpenPave heat-transfer wrapper
-  thermal.py           Pure Python thermal convenience model
-  fem3d.py             FEM3D wrapper
-  result.py            Named result access
-  core.py              Layer, Load, ThermalLayer data classes
-
-csrc/
-  include/             Original OpenPave headers
-  src/                 Original OpenPave C++ implementation
-  libop/               C wrapper API used by Python
-  fem3d/               FEM3D implementation and C API
-  CMakeLists.txt       Modern CMake build
-
-examples/              Runnable Python examples
-tests/                 Python smoke tests
-BUILD.md               Native build guide
-```
+The recommended API is `openpave.OpenPave`. The earlier `Pavement` API and
+the low-level `LayeredElastic` wrapper remain available for advanced use.
 
 ## Installation
 
-For development:
+Python 3.10 or newer and NumPy are required. Download the appropriate ZIP
+from the [latest GitHub release](https://github.com/primuszp/openpave/releases/latest),
+extract it, and install from the extracted directory:
 
 ```bash
+python -m pip install .
+```
+
+For plotting or development:
+
+```bash
+python -m pip install ".[plot]"
 python -m pip install -e ".[dev]"
 ```
 
-The Python package expects the native OpenPave library to be available inside the `openpave/` package directory:
+Each platform package contains its matching native libraries:
 
-- Windows: `openpave/libop64.dll`
-- macOS: `openpave/libop.dylib`
-- Linux: `openpave/libop.so`
+- Windows x64: `libop64.dll` and `fem3d.dll`
+- macOS Intel/ARM: universal `libop.dylib` and `libfem3d.dylib`
+- Linux x86_64: `libop.so` and `libfem3d.so`
 
-Native binaries are intentionally ignored by git. Build them locally using [BUILD.md](BUILD.md).
+Source builds are documented in [BUILD.md](BUILD.md).
 
-## Native Build
+## Layer-interface bonding
 
-### Windows with CMake / MSVC
+`interface_bond` describes the interface **below the layer on which it is
+specified**:
 
-```powershell
-cmake -S csrc -B csrc\build-win64
-cmake --build csrc\build-win64 --config Release --parallel
-
-Copy-Item csrc\build-win64\Release\libop64.dll openpave\libop64.dll -Force
-Copy-Item csrc\build-win64\Release\fem3d.dll openpave\fem3d.dll -Force
+```text
+Layer 1, interface_bond=0.80
+---------------------------  interface 1: 0.80
+Layer 2, interface_bond=0.50
+---------------------------  interface 2: 0.50
+Layer 3, interface_bond=0.20
+---------------------------  interface 3: 0.20
+Layer 4, half-space
 ```
 
-### macOS with CMake
+- `1.0`: fully bonded interface
+- values between `0.0` and `1.0`: partial shear transfer
+- `0.0`: numerically stable frictionless limiting state
 
-```bash
-cmake -S csrc -B csrc/build-macos -DCMAKE_BUILD_TYPE=Release
-cmake --build csrc/build-macos --config Release
+The last layer is a half-space (`thickness=None`) and has no interface below
+it, so its bond factor must remain `1.0`.
 
-cp csrc/build-macos/libop.dylib openpave/libop.dylib
-cp csrc/build-macos/libfem3d.dylib openpave/libfem3d.dylib
-```
+Before 2.0, the transfer-matrix path became singular when more than one
+interface permitted slip. The corrected C++ solver assembles and solves the
+coupled interface equations together. Regression tests vary all interfaces
+separately and simultaneously, cover the full bond range, and check that
+responses remain finite and physically monotonic.
 
-For universal macOS binaries and MinGW notes, see [BUILD.md](BUILD.md).
+### BISAR comparison
 
-## Quick Start
+The bonded benchmark agrees with BISAR within `0.02%` for the checked vertical
+displacements. At the frictionless endpoints, the largest checked difference
+is approximately `8%`. BISAR and OpenPave use different continuous interface
+parameterizations, so equal numeric bond parameters should not be assumed to
+represent identical intermediate interface stiffness. The reproducible
+reference calculation is in [examples/compare_bisar.py](examples/compare_bisar.py).
 
-The recommended compact API uses MPa, mm, kN in SI mode. The last layer is a
-half-space. `interface_bond` belongs to the interface below the layer:
-`1.0` is fully bonded and `0.0` is the frictionless limit.
+## SI point calculation
+
+In SI mode, inputs use MPa, mm, and kN. Stress output is MPa, displacement and
+deflection are mm, and strain is dimensionless.
 
 ```python
 from openpave import OpenPave
 
 model = (
     OpenPave("SI")
-    .add_layer(5000, 0.35, 100, interface_bond=0.8, name="Asphalt")
-    .add_layer(1000, 0.35, 150, interface_bond=0.5, name="Base")
-    .add_layer(300, 0.40, 250, interface_bond=0.2, name="Subbase")
+    .add_layer(5000, 0.35, 100, interface_bond=0.80, name="Asphalt")
+    .add_layer(1000, 0.35, 150, interface_bond=0.50, name="Base")
+    .add_layer(300, 0.40, 250, interface_bond=0.20, name="Subbase")
     .add_layer(80, 0.45, name="Subgrade")
-    .add_load(40, 150)  # kN, mm
-    .add_position(1, 0, 0, 99)
+    .add_load(40, 150, x=0, y=0)  # 40 kN, 150 mm contact radius
+    .add_position(1, 0, 0, 99)    # one-based layer index
+    .add_position(2, 0, 0, 249)
+    .add_position(3, 0, 0, 499)
 )
 
 result = model.analyze()
-print(result.deflections)           # mm
-print(result.stresses.zz)           # MPa
-print(result.strains.xx)            # dimensionless
-print(result.principal_stresses.one)  # OpenPave extra
+
+print(result.deflections)              # vertical deflection [mm]
+print(result.displacements.z)          # z displacement [mm]
+print(result.stresses.zz)              # normal stress [MPa]
+print(result.strains.xx)                # dimensionless strain
+print(result.principal_stresses.one)   # OpenPave principal result [MPa]
 ```
 
-Use `OpenPave("imperial")` for psi, inch, and pound inputs. Deflections are
-returned in mils, displacements in inches, and stresses in psi.
+Evaluation layers are one-based. At an exact interface, use
+`model.layer_at_depth(depth, boundary="upper")` or `boundary="lower"` to
+select the intended side. Explicit positions are validated against their
+layer and depth.
 
-### Two-dimensional fields
+## Imperial point calculation
+
+Imperial inputs use psi, inches, and pounds. Stress output is psi,
+displacement is inches, and vertical deflection is also provided in mils.
+
+```python
+from openpave import OpenPave
+
+model = (
+    OpenPave("imperial")
+    .add_layer(725_189, 0.35, 4.0, interface_bond=0.75, name="Asphalt")
+    .add_layer(145_038, 0.40, 8.0, interface_bond=0.40, name="Base")
+    .add_layer(11_603, 0.45, name="Subgrade")
+    .add_load(9_000, 5.9)  # lb, in
+    .add_position(1, 0, 0, 3.9)
+)
+
+result = model.analyze()
+print(result.deflections, result.units.deflections)  # mils
+print(result.stresses.zz, result.units.stresses)     # psi
+```
+
+A load may alternatively be defined from pressure and radius:
+
+```python
+model.add_load(pressure=100, radius=6.0)  # imperial: psi and in
+```
+
+## Twin-wheel X-depth strain section
+
+`Grid2D` only describes sampling coordinates; calculation and plotting remain
+separate. This makes field results usable without Matplotlib.
 
 ```python
 import numpy as np
-from openpave import Grid2D
+
+from openpave import Grid2D, OpenPave
 from openpave.plotting import plot_field
 
-grid = Grid2D.xz(np.linspace(-900, 900, 181), np.linspace(0, 900, 151))
+model = (
+    OpenPave("SI")
+    .add_layer(5000, 0.35, 100, interface_bond=0.80, name="Asphalt")
+    .add_layer(1000, 0.35, 150, interface_bond=0.50, name="Base")
+    .add_layer(300, 0.40, 250, interface_bond=0.20, name="Subbase")
+    .add_layer(80, 0.45, name="Subgrade")
+    .add_load(40, 150, x=-165)
+    .add_load(40, 150, x=165)
+)
+
+grid = Grid2D.xz(
+    x=np.linspace(-900, 900, 181),
+    depth=np.linspace(0, 900, 151),
+    y=0,
+)
 fields = model.analyze_grid(grid)
+
+print(fields.stress.zz.values.shape)
+print(fields.strain.xx.values.shape)
+print(fields.displacement.z.values.shape)
+
 ax = plot_field(fields.strain.xx, model=model)
-ax.figure.savefig("strain_xx.png", dpi=180)
+ax.figure.savefig("interface_strain_xx.png", dpi=180)
 ```
 
-The plotting module is optional: install it with `python -m pip install
-"openpave[plot]"`. It does not participate in the numerical solution.
+For an XY map at a fixed depth:
 
-![Twin-wheel longitudinal strain section](docs/interface_bonding_strain.png)
+```python
+grid = Grid2D.xy(
+    x=np.linspace(-600, 600, 121),
+    y=np.linspace(-600, 600, 121),
+    depth=99,
+)
+fields = model.analyze_grid(grid, boundary="upper")
+plot_field(fields.deflection)
+```
 
-The earlier `Pavement` API remains available for existing examples and for
-direct access to the native engine:
+The X-depth plot can annotate contact areas, load axes, layer boundaries,
+layer names, and interface bond values. `openpave.plotting` is optional and
+does not affect solver results.
+
+## Result structure
+
+The compact API returns immutable NumPy arrays grouped by physical quantity:
+
+| Access | Components |
+| --- | --- |
+| `result.deflections` | vertical deflection |
+| `result.displacements` | `x`, `y`, `z` |
+| `result.stresses` | `xx`, `yy`, `zz`, `xy`, `xz`, `yz` |
+| `result.strains` | `xx`, `yy`, `zz`, `xy`, `xz`, `yz` |
+| `result.principal_stresses` | `one`, `two`, `three`, `shear_one`, `shear_two`, `shear_three` |
+| `result.principal_strains` | `one`, `two`, `three`, `shear_one`, `shear_two`, `shear_three` |
+| `result.points` | evaluated `x`, `y`, `depth` coordinates |
+| `result.raw` | native 27-column OpenPave matrix; engine units are MPa and mm |
+
+`result.to_dataframe()` is available when pandas is installed. A `FieldResults`
+object exposes the same families as `deflection`, `displacement`, `stress`,
+`strain`, `principal_stress`, and `principal_strain` two-dimensional fields.
+
+## Solver selection
+
+```python
+from openpave import LEMethod, LEOpt
+
+result = model.analyze(method=LEMethod.EXACT)
+fields = model.analyze_grid(
+    grid,
+    method=LEMethod.FAST,
+    options=LEOpt.VERTICAL_DEFLECTION_ONLY,
+)
+```
+
+Available methods are `DEFAULT`, `FAST`, `QUICK`, `BOUSSINESQ_MET`,
+`NUMERICAL_MET`, and `EXACT`. Method choice affects speed and approximation;
+`DEFAULT` is the normal full-response choice. When
+`VERTICAL_DEFLECTION_ONLY` is selected, only the vertical-deflection output
+should be consumed; other result components are not calculated as a full
+response.
+
+## Classic `Pavement` API
+
+The classic API uses native engine units directly: MPa, mm, and N.
 
 ```python
 import numpy as np
-from openpave import Pavement, Layer, Load
+from openpave import Layer, Load, Pavement
 
 pavement = Pavement(
     layers=[
-        Layer(thickness=150, modulus=5000, poisson=0.35, name="Asphalt"),
-        Layer(thickness=250, modulus=1000, poisson=0.45, name="Base"),
-        Layer(modulus=50, poisson=0.45, name="Subgrade"),
+        Layer(thickness=100, modulus=5000, poisson=0.35, slip=0.8),
+        Layer(thickness=150, modulus=1000, poisson=0.35, slip=0.5),
+        Layer(thickness=250, modulus=300, poisson=0.40, slip=0.2),
+        Layer(modulus=80, poisson=0.45),
     ],
-    loads=[Load(pressure=0.71, radius=150)],
+    loads=[Load(force=40_000, radius=150)],
 )
 
 result = pavement.calculate(x=np.linspace(0, 1800, 100))
-
 print(result.dz)
 print(result.stress_xx)
 ```
 
-## One-Line Deflection Basin
+Here `Layer.slip`, like `interface_bond`, belongs to the interface below that
+layer. The low-level `LayeredElastic` class additionally exposes grouped
+loads/results and the C API lifecycle.
+
+## One-line helpers
 
 ```python
 import numpy as np
@@ -197,10 +287,13 @@ dz = deflection_basin(
 )
 ```
 
+The package also exports `surface_deflection`, `bottom_strain`, and
+`quick_calc` convenience functions.
+
 ## Backcalculation
 
 ```python
-from openpave import Pavement, Layer, Load
+from openpave import Layer, Load, Pavement
 
 result = Pavement.backcalc(
     layers=[
@@ -210,107 +303,93 @@ result = Pavement.backcalc(
         Layer(modulus=50, poisson=0.35),
     ],
     load=Load(pressure=0.9999, radius=150),
-    measured=[
-        (0, 0.2939),
-        (203, 0.1831),
-        (305, 0.1631),
-    ],
+    measured=[(0, 0.2939), (203, 0.1831), (305, 0.1631)],
 )
 
 print(result.moduli)
 print(result.success)
 ```
 
-## Native Heat Transfer
+## Thermal and FEM3D APIs
 
-`openpave.heat_transfer.HeatTransfer` calls the original C++ `FEMthermal` implementation through the `OP_HT_*` C API.
+`HeatTransfer` calls the original native C++ `FEMthermal` engine. Inputs are
+finite layer thicknesses, thermal diffusivities, nodal depths, initial nodal
+temperatures, a top-surface temperature history, and a bottom boundary
+temperature. Layer boundaries must be represented by nodes and interpolation
+depths must be sorted. See
+[examples/heat_transfer_native.py](examples/heat_transfer_native.py).
 
-Required inputs:
+`ThermalSimulation` is a separate higher-level Python convenience model. It
+is not the same implementation as the native C++ thermal solver.
 
-- finite layer thicknesses,
-- layer thermal diffusivities,
-- nodal depths,
-- initial nodal temperatures,
-- a top surface temperature time series,
-- a bottom boundary temperature.
+`Fem3DModel` provides the experimental native FEM3D workflow: layer and load
+setup, mesh and solver parameters, solve, node extraction, element count, and
+element evaluation. It should be treated as experimental rather than as a
+replacement for the layered-elastic production path. See
+[examples/fem3d_model.py](examples/fem3d_model.py).
 
-Layer boundaries must be represented by nodes, and interpolation depths must be sorted.
+## Scope and current limitations
 
-Run the example:
-
-```bash
-python examples/heat_transfer_native.py
-```
-
-It writes:
-
-```text
-examples/heat_transfer_native.png
-```
-
-## Result Columns
-
-The native layered elastic API returns 27 values per calculation point. The high-level wrapper exposes named properties:
-
-| Property | Meaning |
-| --- | --- |
-| `dz`, `deflection_z` | vertical deflection |
-| `dx`, `deflection_x` | x deflection |
-| `dy`, `deflection_y` | y deflection |
-| `stress_xx`, `stress_yy`, `stress_zz` | normal stresses |
-| `stress_xy`, `stress_xz`, `stress_yz` | shear stresses |
-| `strain_xx`, `strain_yy`, `strain_zz` | normal strains |
-| `strain_xy`, `strain_xz`, `strain_yz` | shear strains |
-| `principal_stress_1`, `principal_stress_2`, `principal_stress_3` | principal stresses |
-| `principal_strain_1`, `principal_strain_2`, `principal_strain_3` | principal strains |
+- Layered-elastic loads are vertical, uniformly distributed circular contact
+  loads. Horizontal/tangential wheel forces are not exposed by the current
+  OpenPave layered-elastic C API.
+- Materials are homogeneous, isotropic, and linear elastic within each layer.
+- The final structural layer must be an elastic half-space.
+- `interface_bond` is an OpenPave model parameter, not a universal physical
+  interface stiffness and not numerically interchangeable with BISAR's
+  interface parameter.
+- The compact facade accepts normal loads; grouped-load response separation
+  remains available through `LayeredElastic`.
+- FEM3D is experimental.
 
 ## Testing
 
 ```bash
 python -m pytest -q
 python -m compileall -q openpave examples tests
+python examples/compare_bisar.py
 ```
 
-The regression suite exercises every interface independently and in
-combination. Against BISAR, the fully bonded benchmark agrees within 0.02%.
-At frictionless endpoints the largest observed vertical-displacement
-difference is about 8%; OpenPave and BISAR do not use the same continuous
-interface parameterization. Run `python examples/compare_bisar.py` to print
-the checked endpoint comparison.
+The automated matrix builds and tests Windows, macOS, and Linux with Python
+3.10 and 3.12. Release builds additionally test the platform-native binaries
+before publishing their ZIP archives.
 
-## Releases
+## Repository layout
 
-GitHub releases are produced by the `Release` workflow.
+```text
+openpave/
+  api.py               Compact API, named results, unit conversion
+  fields.py            Grid2D and two-dimensional result fields
+  plotting.py          Optional Matplotlib visualization
+  pavement.py          Classic high-level structural API
+  layered_elastic.py   Low-level native layered-elastic wrapper
+  heat_transfer.py     Native OpenPave FEMthermal wrapper
+  thermal.py           Separate Python thermal convenience model
+  fem3d.py             Experimental FEM3D wrapper
 
-Create and push a tag:
-
-```bash
-git tag v2.0.0
-git push origin v2.0.0
+csrc/                  Original and modified C++ sources plus C wrappers
+examples/              Runnable examples
+tests/                 Regression and smoke tests
+BUILD.md               Native build instructions
 ```
 
-The workflow builds and publishes:
+## Attribution and license
 
-- `openpave-<version>-windows-x64.zip`
-- `openpave-<version>-macos-universal2.zip`
-- `openpave-<version>-linux-x86_64.zip`
+The original OpenPave C++ engines were developed by Jeremy Lea / OpenPave.org
+and are available from the [upstream repository](https://github.com/openpave/src).
+Original source files retain their copyright and license headers. This fork
+does not claim authorship of the original engine.
 
-Each ZIP includes the Python package, native libraries for that platform,
-examples, tests, C++ source code, `LICENSE`, and `NOTICE`.
+OpenPave is distributed under the Academic Development and Distribution
+License (ADDL) Version 1.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Preserve the required notices and review the source-availability and academic
+publication clauses before redistributing modified source or binaries.
 
-## GitHub Upload Checklist
+## Release
 
-Before pushing a public repository:
+[OpenPave Python v2.0.0](https://github.com/primuszp/openpave/releases/tag/v2.0.0)
+provides:
 
-- Keep original C++ license headers intact.
-- Include [LICENSE](LICENSE) and [NOTICE](NOTICE).
-- Do not commit local native build outputs.
-- Do not commit `__pycache__`, `.egg-info`, or CMake build directories.
-- Build native binaries locally before running examples.
-- Run the smoke tests.
-
-## Upstream
-
-Original OpenPave source repository:
-
-https://github.com/openpave/src
+- `openpave-v2.0.0-windows-x64.zip`
+- `openpave-v2.0.0-macos-universal2.zip`
+- `openpave-v2.0.0-linux-x86_64.zip`
