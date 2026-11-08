@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from typing import Sequence, List
 import ctypes as ct
+import math
 from .exceptions import OpenpaveError
 from ._ctypes_utils import (
     c_uint, c_double,
@@ -21,10 +22,11 @@ def _validate_layer_mesh_alignment(layer_thicknesses: ArrayLike,
                                    node_depths: ArrayLike,
                                    bandwidth: int):
     """Validate the native FEMthermal mesh assumptions before calling C++."""
-    if any(h <= 0 for h in layer_thicknesses):
+    if any(not math.isfinite(h) or h <= 0 for h in layer_thicknesses):
         raise ValueError("layer_thicknesses must all be positive")
-    if not _is_non_decreasing(node_depths):
-        raise ValueError("node_depths must be sorted in non-decreasing order")
+    if any(not math.isfinite(x) for x in node_depths) or any(
+            node_depths[i] >= node_depths[i + 1] for i in range(len(node_depths) - 1)):
+        raise ValueError("node_depths must be finite and strictly increasing")
 
     layer_bottoms = []
     bottom = float(node_depths[0])
@@ -36,6 +38,10 @@ def _validate_layer_mesh_alignment(layer_thicknesses: ArrayLike,
     for start in range(0, len(node_depths) - bandwidth, bandwidth):
         element_top = float(node_depths[start])
         element_bottom = float(node_depths[start + bandwidth])
+        for offset in range(1, bandwidth):
+            expected = element_top + (element_bottom - element_top) * offset / bandwidth
+            if not math.isclose(node_depths[start + offset], expected, rel_tol=1e-10, abs_tol=1e-10):
+                raise ValueError("internal nodes must be equally spaced within each FEM element")
         while layer_index < len(layer_bottoms) and layer_bottoms[layer_index] <= element_top:
             layer_index += 1
         if layer_index >= len(layer_bottoms):
@@ -85,6 +91,12 @@ class HeatTransfer:
                  node_temperatures: ArrayLike,
                  bandwidth: int = 1,
                  time_step: float = 1.0):
+        if num_layers < 1:
+            raise ValueError("num_layers must be positive")
+        if not math.isfinite(time_step) or time_step <= 0:
+            raise ValueError("time_step must be finite and positive")
+        if any(not math.isfinite(d) or d <= 0 for d in layer_diffusivities):
+            raise ValueError("layer_diffusivities must be finite and positive")
         # Validate bandwidth
         if bandwidth not in (1, 2, 4):
             raise ValueError(f"bandwidth must be 1, 2, or 4, got {bandwidth}")

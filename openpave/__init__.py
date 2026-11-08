@@ -65,7 +65,7 @@ Legacy API (still available):
     ...     model.calculate(flags=LEMethod.DEFAULT)
     ...     result = model.result(0)
 
-Version: 2.0.0
+Version: 2.1.0
 License: Academic Development and Distribution License Version 1.0
 """
 
@@ -85,7 +85,7 @@ from .fem3d import Fem3DModel
 from .api import OpenPave, Units, Results, ResultUnits
 from .fields import Grid2D, Field2D, FieldResults
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 __author__ = "openpave.org"
 __all__ = [
     # High-level API - Structural

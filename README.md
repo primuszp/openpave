@@ -86,12 +86,13 @@ responses remain finite and physically monotonic.
 
 ### BISAR comparison
 
-The bonded benchmark agrees with BISAR within `0.02%` for the checked vertical
-displacements. At the frictionless endpoints, the largest checked difference
-is approximately `8%`. BISAR and OpenPave use different continuous interface
-parameterizations, so equal numeric bond parameters should not be assumed to
-represent identical intermediate interface stiffness. The reproducible
-reference calculation is in [examples/compare_bisar.py](examples/compare_bisar.py).
+For equivalent interface compliances, the maximum relative difference from
+the recorded BISAR results is approximately `0.12%` across the original and
+extended vertical-displacement benchmarks. BISAR and OpenPave use different interface parameterizations;
+the conversion and the benchmark's limitations are described in
+[docs/interface-bonding-validation.md](docs/interface-bonding-validation.md).
+The reproducible comparisons are in [examples/compare_bisar.py](examples/compare_bisar.py)
+and [examples/bisar_extended.py](examples/bisar_extended.py).
 
 ## SI point calculation
 
@@ -307,20 +308,35 @@ result = Pavement.backcalc(
 )
 
 print(result.moduli)
-print(result.success)
+print(result.converged, result.rmse, result.fit_acceptable, result.success)
 ```
+
+`status` and `converged` report the native optimizer's stopping condition;
+they do not by themselves establish a good fit. `rmse` and
+`calculated_deflections` describe the forward-calculated deflection basin.
+`success` requires both convergence and `rmse <= max_rmse`. By default the
+limit is `precision + 0.05 * RMS(measured deflections)` in mm; pass
+`max_rmse` explicitly to use an appropriate project-specific limit. This
+criterion does not guarantee unique or physically plausible moduli. The
+lower-level `LayeredElastic.backcalc` continues to return the native status.
 
 ## Thermal and FEM3D APIs
 
 `HeatTransfer` calls the original native C++ `FEMthermal` engine. Inputs are
 finite layer thicknesses, thermal diffusivities, nodal depths, initial nodal
 temperatures, a top-surface temperature history, and a bottom boundary
-temperature. Layer boundaries must be represented by nodes and interpolation
+temperature. Layer boundaries must coincide with element boundaries, and
+nodes within each higher-order element must be equally spaced. Interpolation
 depths must be sorted. See
 [examples/heat_transfer_native.py](examples/heat_transfer_native.py).
 
 `ThermalSimulation` is a separate higher-level Python convenience model. It
-is not the same implementation as the native C++ thermal solver.
+uses backward Euler time integration and is not the same implementation as the
+native C++ thermal solver. A time step that does not divide the duration leaves
+a shorter final step. An array of surface temperatures must contain one value
+for each output time, including the initial and final times; the boundary
+temperatures apply at the initial time as well. Backward Euler is monotone but
+large time steps reduce transient accuracy.
 
 `Fem3DModel` provides the experimental native FEM3D workflow: layer and load
 setup, mesh and solver parameters, solve, node extraction, element count, and

@@ -25,22 +25,41 @@ class BackcalcResultEx:
     Attributes:
         moduli: Visszaszámított E-modulusok [MPa]
         layers: Rétegek a visszaszámított modulusokkal
-        status: Státusz kód (0 = sikeres)
-        success: True ha sikeres
+        status: Natív optimalizálási státusz (0 = konvergált)
+        calculated_deflections: A visszaszámított behajlások [mm]
+        rmse: Az illeszkedés négyzetes középhibája [mm]
+        max_rmse: Az elfogadható legnagyobb RMSE [mm]
+        converged: A natív optimalizáló konvergált-e
+        fit_acceptable: Az RMSE nem haladja-e meg a határértéket
+        success: Konvergált és az illeszkedés elfogadható
     """
 
-    def __init__(self, moduli: List[float], layers: List[Layer], status: int):
+    def __init__(self, moduli: List[float], layers: List[Layer], status: int,
+                 calculated_deflections: np.ndarray, rmse: float, max_rmse: float):
         self.moduli = moduli
         self.layers = layers
         self.status = status
+        self.calculated_deflections = calculated_deflections
+        self.rmse = rmse
+        self.max_rmse = max_rmse
+
+    @property
+    def converged(self) -> bool:
+        """Whether the native optimizer reported convergence."""
+        return self.status == 0
+
+    @property
+    def fit_acceptable(self) -> bool:
+        """Whether the deflection RMSE is within the specified limit."""
+        return bool(np.isfinite(self.rmse) and self.rmse <= self.max_rmse)
 
     @property
     def success(self) -> bool:
-        """Sikeres volt-e a visszaszámítás."""
-        return self.status == 0
+        """True only if the optimizer converged and the deflection fit passes."""
+        return self.converged and self.fit_acceptable
 
     def __repr__(self) -> str:
-        status_str = "OK" if self.success else f"ERROR({self.status})"
+        status_str = "OK" if self.success else f"NOT OK (optimizer status={self.status}, rmse={self.rmse:.6g})"
         return f"BackcalcResultEx(moduli={self.moduli}, status={status_str})"
 
 
@@ -236,6 +255,8 @@ class Pavement:
                     f"layer_indices length must match number of points ({n_points}), "
                     f"got {len(layer_indices_arr)}"
                 )
+            if not np.issubdtype(layer_indices_arr.dtype, np.integer):
+                raise ValueError("layer_indices must contain integers")
             if np.any(layer_indices_arr < 0) or np.any(layer_indices_arr >= self.n_layers):
                 raise ValueError(f"layer_indices values must be between 0 and {self.n_layers - 1}")
             pl = (layer_indices_arr.astype(int) + 1).tolist()
@@ -314,7 +335,8 @@ class Pavement:
                  precision: float = 1e-4,
                  noise: float = 0.0,
                  tolerance: float = 1e-4,
-                 max_iterations: int = 50) -> BackcalcResultEx:
+                 max_iterations: int = 50,
+                 max_rmse: Optional[float] = None) -> BackcalcResultEx:
         """
         Visszaszámítás (backcalculation) behajlási adatokból.
 
@@ -326,6 +348,8 @@ class Pavement:
             noise: Mérési zaj [mm]
             tolerance: Konvergencia tolerancia
             max_iterations: Maximum iterációszám
+            max_rmse: Megengedett behajlási RMSE [mm]. None esetén a mért
+                behajlások RMS értékének 5%-a plusz precision.
 
         Returns:
             BackcalcResultEx a visszaszámított modulusokkal
@@ -342,6 +366,10 @@ class Pavement:
             ... )
             >>> print(result.moduli)
         """
+        if not measured:
+            raise ValueError("measured must contain at least one deflection")
+        if max_rmse is not None and (not np.isfinite(max_rmse) or max_rmse < 0):
+            raise ValueError("max_rmse must be finite and non-negative")
         nl = len(layers)
         h = [l.thickness for l in layers]
         E_init = [l.modulus for l in layers]
@@ -356,6 +384,8 @@ class Pavement:
         px = [m[0] for m in measured]
         py = [0.0] * len(measured)
         dz = [m[1] for m in measured]
+        if not np.all(np.isfinite(px)) or not np.all(np.isfinite(dz)):
+            raise ValueError("measurement coordinates and deflections must be finite")
         np_ = len(measured)
         nd = 1
 
@@ -379,10 +409,17 @@ class Pavement:
             for i in range(nl)
         ]
 
+        calculated = Pavement(layers=new_layers, loads=[load]).calculate(x=px).dz
+        rmse = float(np.sqrt(np.mean((calculated - np.asarray(dz)) ** 2)))
+        if max_rmse is None:
+            max_rmse = max(0.0, precision) + 0.05 * float(np.sqrt(np.mean(np.square(dz))))
         return BackcalcResultEx(
             moduli=result.E,
             layers=new_layers,
-            status=result.status
+            status=result.status,
+            calculated_deflections=calculated,
+            rmse=rmse,
+            max_rmse=max_rmse,
         )
 
     # === String representation ===

@@ -174,9 +174,9 @@ class ThermalLayer:
     name: Optional[str] = None
 
     def __post_init__(self):
-        if self.thickness <= 0:
+        if not math.isfinite(self.thickness) or self.thickness <= 0:
             raise ValueError(f"thickness must be > 0, got {self.thickness}")
-        if self.diffusivity <= 0:
+        if not math.isfinite(self.diffusivity) or self.diffusivity <= 0:
             raise ValueError(f"diffusivity must be > 0, got {self.diffusivity}")
 
     @classmethod

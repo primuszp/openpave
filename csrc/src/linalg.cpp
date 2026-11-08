@@ -87,7 +87,7 @@ orth_gs(unsigned n, double * Q) noexcept
 /*
  * This function returns the solution of Ax = b
  *
- * This function employs Gaussian elimination with full pivoting.
+ * This function employs row-scaled Gaussian elimination with partial pivoting.
  */
 void
 equ_gauss(unsigned n, const double * A, const double * b,
@@ -101,14 +101,31 @@ equ_gauss(unsigned n, const double * A, const double * b,
 	// avoid destroying A, B by copying them to a, x resp.
 	memcpy(a,A,sizeof(double)*n*n);
 	memcpy(x,b,sizeof(double)*n);
+	// Normalize each equation first: coefficients in layered-elastic systems
+	// can differ greatly in magnitude.  This also makes the pivot threshold
+	// independent of the units used to express each equation.
+	for (i = 0; i < n; i++) {
+		double scale = 0.0;
+		for (j = 0; j < n; j++)
+			scale = std::max(scale, fabs(a[i*n+j]));
+		if (scale == 0.0)
+			throw std::range_error("Singular matrix in equ_gauss()!");
+		for (j = 0; j < n; j++)
+			a[i*n+j] /= scale;
+		x[i] /= scale;
+	}
 	for (i = 0; i < n; i++) {
 		double pvt = 0.0;
-		for (j = i; i < n && j < n; j++) {
-			if (fabs(pvt = a[j*n+i]) >= DBL_EPSILON)
-				break;
+		unsigned pivot_row = i;
+		for (j = i; j < n; j++) {
+			if (fabs(a[j*n+i]) > fabs(pvt)) {
+				pvt = a[j*n+i];
+				pivot_row = j;
+			}
 		}
-		if (j == n)
+		if (fabs(pvt) < DBL_EPSILON)
 			throw std::range_error("Singular matrix in equ_gauss()!");
+		j = pivot_row;
 		if (j != i) {
 			for (k = 0; k < n; k++)
 				swap(a[j*n+k],a[i*n+k]);

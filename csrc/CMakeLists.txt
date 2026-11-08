@@ -28,6 +28,9 @@ function(openpave_apply_common_settings target_name)
 
   if (WIN32)
     target_compile_definitions(${target_name} PRIVATE BUILD_DLL WIN32)
+    if (MINGW)
+      target_link_options(${target_name} PRIVATE -static -static-libgcc -static-libstdc++)
+    endif()
   elseif (APPLE)
     target_compile_definitions(${target_name} PRIVATE DARWIN)
   endif()
@@ -59,6 +62,7 @@ if (APPLE)
 elseif (WIN32)
   set_target_properties(op PROPERTIES
     OUTPUT_NAME "libop64"
+    PREFIX ""
   )
 endif()
 
@@ -82,6 +86,7 @@ if (APPLE)
 elseif (WIN32)
   set_target_properties(fem3d PROPERTIES
     OUTPUT_NAME "fem3d"
+    PREFIX ""
     WINDOWS_EXPORT_ALL_SYMBOLS ON
   )
 endif()

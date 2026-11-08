@@ -396,8 +396,11 @@ class LayeredElastic:
         if not self._is_valid:
             raise OpenpaveError("LayeredElastic", -1)
         mat = (D27 * n_points)()
-        ret = ll.OP_LE_Results(self._t, mat)
-        check_ok(ret, "OP_LE_Results")
+        # The bulk C API has no buffer length parameter and always writes all
+        # results, so a caller-provided smaller count would corrupt memory.
+        for i in range(n_points):
+            ret = ll.OP_LE_Result(self._t, c_uint(i), mat[i])
+            check_ok(ret, "OP_LE_Result")
         return to_numpy_2d(mat, n_points)
 
     def group_result(self, g: int, i: int):
@@ -430,8 +433,9 @@ class LayeredElastic:
         if not self._is_valid:
             raise OpenpaveError("LayeredElastic", -1)
         mat = (D27 * n_points)()
-        ret = ll.OP_LE_GroupResults(self._t, c_uint(g), mat)
-        check_ok(ret, "OP_LE_GroupResults")
+        for i in range(n_points):
+            ret = ll.OP_LE_GroupResult(self._t, c_uint(g), c_uint(i), mat[i])
+            check_ok(ret, "OP_LE_GroupResult")
         return to_numpy_2d(mat, n_points)
 
     def reset(self):
@@ -491,8 +495,8 @@ class LayeredElastic:
             na: Number of loads
             ax: Load center X coordinates
             ay: Load center Y coordinates
-            al: Load values (0 for auto)
-            ap: Pressures (0 for auto)
+            al: Load values (0 for auto); one per drop when nd > 1 and al[0] != 0
+            ap: Pressures (0 for auto); one per drop when nd > 1 and al[0] == 0
             ar: Radii (0 for auto)
             np_: Number of evaluation points
             nd: Number of deflection drops
@@ -509,10 +513,18 @@ class LayeredElastic:
         v_arr  = as_c_double_array(v, nl, "v")
         f_arr  = as_c_double_array(f, nl, "f")
 
+        if nd > 1 and na != 1:
+            raise ValueError("multiple drops require exactly one load location")
+        if na < 1 or nd < 1:
+            raise ValueError("na and nd must be positive")
         ax_arr = as_c_double_array(ax, na, "ax")
         ay_arr = as_c_double_array(ay, na, "ay")
-        al_arr = as_c_double_array(al, na, "al")
-        ap_arr = as_c_double_array(ap, na, "ap")
+        if not len(al):
+            raise ValueError("al must not be empty")
+        al_count = nd if nd > 1 and al[0] != 0 else na
+        ap_count = nd if nd > 1 and al[0] == 0 else na
+        al_arr = as_c_double_array(al, al_count, "al")
+        ap_arr = as_c_double_array(ap, ap_count, "ap")
         ar_arr = as_c_double_array(ar, na, "ar")
 
         px_arr = as_c_double_array(px, np_, "px")

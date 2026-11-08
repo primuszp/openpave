@@ -97,6 +97,12 @@ class ThermalSimulation:
             output_depths: Kimeneti mélységek [mm] (None = automatikus)
             node_spacing: Csomópont távolság [mm] (automatikus háló)
         """
+        if not layers:
+            raise ValueError("layers must not be empty")
+        if not np.isfinite(node_spacing) or node_spacing <= 0:
+            raise ValueError("node_spacing must be finite and positive")
+        if not np.isfinite(initial_temp) or not np.isfinite(bottom_temp):
+            raise ValueError("initial_temp and bottom_temp must be finite")
         self.layers = layers
         self.initial_temp = initial_temp
         self.bottom_temp = bottom_temp
@@ -108,7 +114,7 @@ class ThermalSimulation:
         n_nodes = max(50, int(self.total_depth / node_spacing) + 1)
         self._z = np.linspace(0, self.total_depth, n_nodes)
         self._dz = self._z[1] - self._z[0]
-        self._T = np.full(n_nodes, initial_temp)
+        self._T = np.full(n_nodes, initial_temp, dtype=float)
 
         # Diffuzivitás minden csomópontra
         self._alpha = np.zeros(n_nodes)
@@ -139,39 +145,16 @@ class ThermalSimulation:
         n = len(self._T)
         dz = self._dz
 
-        # Stabilitási faktor
         r = self._alpha * dt / (dz ** 2)
-
-        # Explicit séma (egyszerűbb, de kisebb időlépés kell)
-        # Ha r > 0.5 bárhol, akkor implicit sémát használunk
-        if np.max(r) > 0.4:
-            # Implicit Crank-Nicolson séma (stabil bármilyen dt-re)
-            # Tridiagonális mátrix megoldás
-            a = -0.5 * r[1:-1]  # alsó diagonál
-            b = 1 + r[1:-1]     # fő diagonál
-            c = -0.5 * r[1:-1]  # felső diagonál
-
-            # Jobb oldal
-            d = np.zeros(n - 2)
-            for i in range(n - 2):
-                idx = i + 1
-                d[i] = (0.5 * r[idx] * self._T[idx-1] +
-                        (1 - r[idx]) * self._T[idx] +
-                        0.5 * r[idx] * self._T[idx+1])
-
-            # Peremfeltételek
-            d[0] += 0.5 * r[1] * T_surface
-            d[-1] += 0.5 * r[-2] * T_bottom
-
-            # Thomas algoritmus (tridiagonális megoldó)
-            T_new = self._thomas(a, b, c, d)
-            self._T[1:-1] = T_new
-        else:
-            # Explicit séma
-            T_new = self._T.copy()
-            for i in range(1, n - 1):
-                T_new[i] = self._T[i] + r[i] * (self._T[i+1] - 2*self._T[i] + self._T[i-1])
-            self._T = T_new
+        # Backward Euler is monotone for positive diffusivities and avoids the
+        # oscillations Crank-Nicolson exhibits with large time steps.
+        a = -r[1:-1]
+        b = 1 + 2 * r[1:-1]
+        c = -r[1:-1]
+        d = self._T[1:-1].copy()
+        d[0] += r[1] * T_surface
+        d[-1] += r[-2] * T_bottom
+        self._T[1:-1] = self._thomas(a, b, c, d)
 
         # Peremfeltételek
         self._T[0] = T_surface
@@ -215,13 +198,20 @@ class ThermalSimulation:
             surface_temp: Felszíni hőmérséklet:
                 - float: konstans érték
                 - callable: függvény f(t) -> T, ahol t órában van
-                - array: óránkénti értékek
+                - array: egy érték minden kimeneti időpontra, a kezdetit is beleértve
             time_step: Időlépés [óra]
 
         Returns:
             ThermalResult az eredményekkel
         """
-        time_points = np.arange(0, hours + time_step, time_step)
+        if not np.isfinite(hours) or hours < 0:
+            raise ValueError("hours must be finite and non-negative")
+        if not np.isfinite(time_step) or time_step <= 0:
+            raise ValueError("time_step must be finite and positive")
+        time_points = np.arange(0, hours, time_step)
+        if len(time_points) and np.isclose(time_points[-1], hours, rtol=1e-14, atol=0):
+            time_points = time_points[:-1]
+        time_points = np.append(time_points, float(hours))
 
         # Felszíni hőmérséklet előkészítése
         if callable(surface_temp):
@@ -229,20 +219,24 @@ class ThermalSimulation:
         elif isinstance(surface_temp, (int, float)):
             surface_temps = np.full(len(time_points), float(surface_temp))
         else:
-            surface_temps = np.array(surface_temp)
-            if len(surface_temps) < len(time_points):
-                surface_temps = np.resize(surface_temps, len(time_points))
+            surface_temps = np.asarray(surface_temp, dtype=float)
+            if surface_temps.ndim != 1 or len(surface_temps) != len(time_points):
+                raise ValueError("surface_temp must have one value per output time")
+        if not np.all(np.isfinite(surface_temps)):
+            raise ValueError("surface temperatures must be finite")
 
         # Eredmény mátrix
         temperatures = np.zeros((len(time_points), len(self.output_depths)))
 
         # Kezdeti állapot
         self._T[:] = self.initial_temp
+        self._T[0] = surface_temps[0]
+        self._T[-1] = self.bottom_temp
         temperatures[0, :] = self._interpolate(self.output_depths)
 
         # Időlépések
         for i in range(1, len(time_points)):
-            self._step(surface_temps[i], self.bottom_temp, time_step)
+            self._step(surface_temps[i], self.bottom_temp, time_points[i] - time_points[i - 1])
             temperatures[i, :] = self._interpolate(self.output_depths)
 
         return ThermalResult(

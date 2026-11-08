@@ -809,7 +809,7 @@ buildabcd_slip(double m, unsigned nl, const double * h,
 			const double vv = v[il];
 			const double slip = f[il];
 			const double spring = m*E[il]*(slip-1)/(1+vv);
-			const double decay = exp(-2*m*z);
+			const double decay = 1.0;
 
 			a(last_row,last_col) = m*(spring+slip);
 			a(last_row,last_col+1) = (m*z+2*vv)*spring+slip*(1+m*z);
@@ -820,6 +820,11 @@ buildabcd_slip(double m, unsigned nl, const double * h,
 			a(last_row+1,last_col+1) = m*z+2*(2*vv-1);
 			a(last_row+1,last_col+2) = m*decay;
 			a(last_row+1,last_col+3) = (m*z-2*(2*vv-1))*decay;
+			const double top = il ? h[il-1] : 0.0;
+			for (unsigned row = last_row; row <= last_row+1; ++row) {
+				a(row,last_col+2) *= exp(-m*(z-top));
+				a(row,last_col+3) *= exp(-m*(z-top));
+			}
 		} else {
 			a(last_row,last_col) = 1.0;
 			a(last_row+1,last_col+1) = 1.0;
@@ -830,18 +835,13 @@ buildabcd_slip(double m, unsigned nl, const double * h,
 			const unsigned upper = 4*(il-1);
 			const unsigned lower = 4*il;
 			const double z = h[il-1];
-			// The equations contain slip as a multiplier on both sides.  At
-			// exactly zero the assembled matrix loses rank even though the
-			// frictionless limit is finite. Values at and below 1e-3 have
-			// converged to that limit for this formulation, so use the stable
-			// limiting value in the matrix.
-			const double slip = std::max(f[il-1],1e-3);
+			const double slip = f[il-1];
 			const double v1 = v[il-1];
 			const double v2 = v[il];
 			const double K = ((1+v2)*E[il-1])/((1+v1)*E[il]);
 			const double spring = E[il-1]*m*(1-slip)/(1+v1);
 			const double mz = m*z;
-			const double decay = exp(-2*mz);
+			const double decay = 1.0;
 
 			a(row,upper) = m;
 			a(row,upper+1) = mz+2*v1-1;
@@ -861,9 +861,6 @@ buildabcd_slip(double m, unsigned nl, const double * h,
 			a(row+1,lower+2) = -m*decay;
 			a(row+1,lower+3) = (-mz+2*v2)*decay;
 
-			// Scale these two equations by exp(-2*mz) while assembling
-			// them, avoiding the exponentially growing coefficients of the
-			// original formulation.
 			a(row+2,upper) = m*(spring+slip);
 			a(row+2,upper+1) = (spring*(mz+2*v1)
 				+ slip*(1+mz));
@@ -883,6 +880,19 @@ buildabcd_slip(double m, unsigned nl, const double * h,
 			a(row+3,lower+1) = -(mz+4*v2-2)*K;
 			a(row+3,lower+2) = -m*K*decay;
 			a(row+3,lower+3) = -(mz-4*v2+2)*K*decay;
+
+			// Anchor growing modes at each layer's bottom and decaying modes
+			// at its top. All exponential factors are <= 1 at this interface.
+			const double upper_top = il > 1 ? h[il-2] : 0.0;
+			const double lower_bottom = h[il] > 0.0 ? h[il] : z;
+			const double upper_decay = exp(-m*(z-upper_top));
+			const double lower_growth = exp(-m*(lower_bottom-z));
+			for (unsigned r = row; r < row+4; ++r) {
+				a(r,upper+2) *= upper_decay;
+				a(r,upper+3) *= upper_decay;
+				a(r,lower) *= lower_growth;
+				a(r,lower+1) *= lower_growth;
+			}
 		}
 
 		// Surface shear and normal-stress boundary conditions.
@@ -894,6 +904,11 @@ buildabcd_slip(double m, unsigned nl, const double * h,
 		a(n-1,1) = 2*v[0]-1;
 		a(n-1,2) = -m;
 		a(n-1,3) = 2*v[0]-1;
+		const double surface_growth = exp(-m*(h[0] > 0.0 ? h[0] : 0.0));
+		for (unsigned row = n-2; row < n; ++row) {
+			a(row,0) *= surface_growth;
+			a(row,1) *= surface_growth;
+		}
 		b[n-1] = 1/(m*m);
 
 		equ_gauss(n,A,b,&ABCD[0][0]);
@@ -908,7 +923,7 @@ buildabcd_slip(double m, unsigned nl, const double * h,
  * This builds the ABCD matrix based on the structure.  The fast recursive
  * path is retained for the common fully bonded case.
  */
-static void
+static bool
 buildabcd(double m, unsigned nl, const double * h,
 	      const double * v, const double * E,
 	      const double * f, double (* __restrict R)[4][2],
@@ -922,16 +937,15 @@ buildabcd(double m, unsigned nl, const double * h,
 
 	memset(ABCD,0,sizeof(double)*nl*4);
 	if (m <= 0.0)
-		return;
+		return false;
 	for (il = 0; il+1 < nl; ++il)
 		has_slip = has_slip || f[il] < 1.0;
-	if (has_slip && m*h[0] < 20.0) {
+	if (has_slip) {
 		if (buildabcd_slip(m,nl,h,v,E,f,ABCD))
-			return;
+			return true;
 	}
-	// At wavelengths much shorter than the top-layer thickness, lower
-	// interfaces cannot influence the surface-load response.  The bonded
-	// recursive solution is the stable asymptotic form for that tail.
+	// Fallback if the interface system is singular. The recursive solution
+	// does not generally enforce slip, so avoiding this path is important.
 	// We start at the last layer...
 	il = nl-1;
 	memset(&R[il][0][0],0,8*sizeof(double));
@@ -1013,6 +1027,7 @@ buildabcd(double m, unsigned nl, const double * h,
 		ABCD[il][3] = R[il][3][0]*CDi[2]+R[il][3][1]*CDi[3];
 		//printf("%g\t%g\t%g\t%0.16g\t%0.16g\t%0.16g\t%0.16g\n",m,h[il],E[il],ABCD[il][0],ABCD[il][1],ABCD[il][2],ABCD[il][3]);
 	}
+	return false;
 }
 
 /*
@@ -1020,12 +1035,15 @@ buildabcd(double m, unsigned nl, const double * h,
  */
 static void
 buildT(double m, double z, const double (&ABCD)[4],
-		double (&T)[4]) noexcept
+		double (&T)[4], bool anchored, double top, double bottom) noexcept
 {
-	T[1] = exp(-m*z);
+	T[1] = exp(-m*(anchored ? z-top : z));
 	T[0] = m*(ABCD[2] + ABCD[3]*z)*T[1];
 	T[1] *= ABCD[3];
-	T[3] = (m*z < MAX_EXP ? exp(m*z) : DBL_MAX);
+	// The half-space has no growing mode; evaluating 0 * exp(m*z) can
+	// otherwise overflow to NaN at large depths.
+	T[3] = anchored ? (bottom == top ? 0.0 : exp(m*(z-bottom))) :
+		(m*z < MAX_EXP ? exp(m*z) : DBL_MAX);
 	T[2] = m*(ABCD[0] + ABCD[1]*z)*T[3];
 	T[3] *= ABCD[1];
 }
@@ -1121,10 +1139,11 @@ LEsystem::calc_accurate()
 								 + gu[NGQP][igp]*(bm0[ib]-bm0[ib-1])/2;
 						const double w = gf[NGQP][igp]*(bm0[ib]-bm0[ib-1])/2;
 						// First build a new ABCD matrix.
-						buildabcd(m,nl,h,v,E,f,R,ABCD);
+						const bool anchored = buildabcd(m,nl,h,v,E,f,R,ABCD);
 						const double t = m * j1(m * a) * w * j0(m * r);
 						double T[4];
-						buildT(m,d.z,ABCD[il],T);
+						buildT(m,d.z,ABCD[il],T,anchored,il ? h[il-1] : 0.0,
+							h[il] > 0 ? h[il] : (il ? h[il-1] : 0.0));
 						s.vse2 += t*m*((1-2*v[il])*(T[1]+T[3])+(T[0]-T[2]));
 						s.rse2 += t*m*((1+2*v[il])*(T[1]+T[3])-(T[0]-T[2]));
 						s.tse2 += t*m*(2*v[il])*(T[1]+T[3]);
@@ -1139,10 +1158,11 @@ LEsystem::calc_accurate()
 								 + gu[NGQP][igp]*(bm1[ib]-bm1[ib-1])/2;
 						const double w = gf[NGQP][igp]*(bm1[ib]-bm1[ib-1])/2;
 						// First build a new ABCD matrix.
-						buildabcd(m,nl,h,v,E,f,R,ABCD);
+						const bool anchored = buildabcd(m,nl,h,v,E,f,R,ABCD);
 						const double t = m * j1(m * a) * j1(m * r) * w;
 						double T[4];
-						buildT(m,d.z,ABCD[il],T);
+						buildT(m,d.z,ABCD[il],T,anchored,il ? h[il-1] : 0.0,
+							h[il] > 0 ? h[il] : (il ? h[il-1] : 0.0));
 						s.sse2 += t*m*((2*v[il])*(T[3]-T[1]) + (T[0]+T[2]));
 						s.rdp2 += t*((T[1]+T[3])-(T[0]-T[2]));
 					}
@@ -1384,9 +1404,13 @@ gradloop:
 					for (iz = 0; iz < nz; iz++)
 						memcpy(iT[iz][0],iT[iz][1],4*sizeof(double));
 				}
-				buildabcd(bm[im],nl,h,v,E,f,R,ABCD);
-				for (iz = 0; iz < nz; iz++)
-					buildT(bm[im],z[iz].z,ABCD[z[iz].il],iT[iz][1]);
+				const bool anchored = buildabcd(bm[im],nl,h,v,E,f,R,ABCD);
+				for (iz = 0; iz < nz; iz++) {
+					const unsigned layer = z[iz].il;
+					const double top = layer ? h[layer-1] : 0.0;
+					buildT(bm[im],z[iz].z,ABCD[layer],iT[iz][1],anchored,
+						top,h[layer] > 0 ? h[layer] : top);
+				}
 			}
 			for (igp = 0; igp < agqp; igp++) {
 				// Calculate the gauss point and weight.
@@ -1396,15 +1420,18 @@ gradloop:
 				w *= m*j1(m*a[ia]);
 
 				// First build a new ABCD matrix.
+				bool anchored = false;
 				if (!interpolate || firstpanel)
-					buildabcd(m,nl,h,v,E,f,R,ABCD);
+					anchored = buildabcd(m,nl,h,v,E,f,R,ABCD);
 				// Now calculate the integrals.
 				for (iz = 0; iz < nz; iz++) {
 					double T[4];
 					il = z[iz].il;
 					const double tv = 2*v[il];
 					if (!interpolate || firstpanel) {
-						buildT(m,z[iz].z,ABCD[il],T);
+						const double top = il ? h[il-1] : 0.0;
+						buildT(m,z[iz].z,ABCD[il],T,anchored,top,
+							h[il] > 0 ? h[il] : top);
 					} else {
 						for (unsigned i = 0; i < 4; i++)
 							T[i] = iT[iz][1][i] -
