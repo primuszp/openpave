@@ -3596,7 +3596,11 @@ main(int argc, char *argv[])
 		while (b < stop.length() && stop[b] < l.bot)
 			b++;
 		if (i == 0 || i == 1) {
-			level[b] = level[b+1];
+			// The last boundary has no following depth level. Reading b+1
+			// here used spare (uninitialised) sset capacity and could turn
+			// the mesh expansion below into a practically infinite loop.
+			if (b + 1 < level.length())
+				level[b] = level[b+1];
 			stop.add(b,double(stop[b])-3); level.add(b,level[b]);
 		}
 		if (i == 2) {
@@ -4471,13 +4475,22 @@ fem3d_build_and_solve(fem3d_model * model)
 	}
 	stop[stop.length()-1] = zmax;
 
+#ifdef OPENPAVE_TEST_POISON_LEVEL_TAIL
+	// Regression-only: leave a known positive value in spare capacity.
+	// The original level[b+1] read turns this into an unbounded mesh loop.
+	level.add(INT_MAX);
+	level.remove(level.length() - 1);
+#endif
+
 	// Add 3mm thick layers to smooth stresses...
 	for (unsigned i = 0, b = 0; i < layer.length()-1; i++) {
 		const femlayer & l = layer[i];
 		while (b < stop.length() && stop[b] < l.bot)
 			b++;
 		if (i == 0 || i == 1) {
-			level[b] = level[b+1];
+			// At the final boundary there is no next level: retain this one.
+			if (b + 1 < level.length())
+				level[b] = level[b+1];
 			stop.add(b,double(stop[b])-3); level.add(b,level[b]);
 		}
 		if (i == 2) {
@@ -4686,16 +4699,27 @@ int fem3d_set_loads(fem3d_model * model, const fem3d_load * loads, unsigned n_lo
 int fem3d_set_mesh_params(fem3d_model * model, double delta, double edge, unsigned step)
 {
 	if (!model) return 1;
-	if (delta > 0.0) model->delta = delta;
-	if (edge > 0.0) model->edge = edge;
-	if (step > 0) model->step = step;
+	if (!std::isfinite(delta) || delta < 1.0/256.0 ||
+	    !std::isfinite(edge) || edge <= 0.0 || step < 2 || step > UINT_MAX/2) {
+		fem3d_set_error(model, "Invalid mesh parameters: finite positive edge, delta >= 1/256 and step >= 2 are required.");
+		return 1;
+	}
+	model->delta = delta;
+	model->edge = edge;
+	model->step = step;
+	model->solved = false;
 	return 0;
 }
 
 int fem3d_set_solver_params(fem3d_model * model, double tol)
 {
 	if (!model) return 1;
-	if (tol > 0.0) model->tol = tol;
+	if (!std::isfinite(tol) || tol <= 0.0) {
+		fem3d_set_error(model, "Solver tolerance must be finite and positive.");
+		return 1;
+	}
+	model->tol = tol;
+	model->solved = false;
 	return 0;
 }
 
