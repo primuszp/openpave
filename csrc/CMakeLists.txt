@@ -77,6 +77,12 @@ target_include_directories(fem3d PRIVATE
 )
 openpave_apply_common_settings(fem3d)
 
+# Regression build: poisons spare mesh-level capacity (see tests/test_fem3d_mesh.py).
+option(OPENPAVE_TEST_POISON_LEVEL_TAIL "Build fem3d with the mesh-level poison check" OFF)
+if (OPENPAVE_TEST_POISON_LEVEL_TAIL)
+  target_compile_definitions(fem3d PRIVATE OPENPAVE_TEST_POISON_LEVEL_TAIL)
+endif()
+
 if (APPLE)
   set_target_properties(fem3d PROPERTIES
     OUTPUT_NAME "fem3d"

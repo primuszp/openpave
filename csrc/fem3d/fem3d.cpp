@@ -60,6 +60,7 @@
 #include <cmath>
 #include <string>
 #include <vector>
+#include <memory>
 #if defined(_MSC_VER)
 #include <malloc.h>
 #define alloca _alloca
@@ -2661,11 +2662,28 @@ public:
 		timeme("\nTidying up...");
 		K.tidy();
 		timeme("\nCopying...");
-		smatrix M(K);
-		timeme("\nComputing fill in...");
-		M.fillin();
-		timeme("\nComputing incomplete Cholesky...");
-		M.incchol();
+		// Incomplete Cholesky can break down on deep or stiff meshes even though
+		// K is positive definite: retry with a growing diagonal shift. M is only
+		// the CG preconditioner, so the converged solution does not change.
+		std::unique_ptr<smatrix> Mp;
+		for (double shift = 0.0;; shift = (shift == 0.0 ? 1e-3 : 4*shift)) {
+			Mp.reset(new smatrix(K));
+			timeme("\nComputing fill in...");
+			Mp->fillin();
+			for (unsigned n = 0; shift > 0.0 && n < nnd; n++) {
+				for (unsigned k = 0; k < NDOF; k++)
+					Mp->diag[n].K(k,k) *= 1.0 + shift;
+			}
+			timeme("\nComputing incomplete Cholesky...");
+			try {
+				Mp->incchol();
+				break;
+			} catch (const std::range_error &) {
+				if (shift >= 1.0)
+					throw;
+			}
+		}
+		smatrix & M = *Mp;
 		timeme("\nBeginning CG...");
 
 		unsigned it = 0;
@@ -3307,6 +3325,32 @@ LEresults(const fset<const element *> & e, const fset<point3d> & c,
 	fclose(f);
 }
 
+// Add 3mm thick layers around the top layer boundaries to smooth stresses.
+static void
+add_smoothing_stops(sset<fixed<8> > & stop, sset<int> & level)
+{
+#ifdef OPENPAVE_TEST_POISON_LEVEL_TAIL
+	// Regression-only: leave a known positive value in spare capacity,
+	// so a read past the last level turns into an unbounded mesh loop.
+	level.add(INT_MAX);
+	level.remove(level.length() - 1);
+#endif
+	for (unsigned i = 0, b = 0; i < layer.length()-1; i++) {
+		const femlayer & l = layer[i];
+		while (b < stop.length() && stop[b] < l.bot)
+			b++;
+		if (i == 0 || i == 1) {
+			// At the final boundary there is no next level: retain this one.
+			if (b + 1 < level.length())
+				level[b] = level[b+1];
+			stop.add(b,double(stop[b])-3); level.add(b,level[b]);
+		}
+		if (i == 2) {
+			stop.add(b+1,double(stop[b])+3); level.add(b+1,level[b-1]);
+		}
+	}
+}
+
 #ifdef BUILD
 int
 main(int argc, char *argv[])
@@ -3591,22 +3635,7 @@ main(int argc, char *argv[])
 	// Add 3mm thick layers to smooth stresses...
 	//stop.add(1,2); level.add(1,level[0]);
 #ifndef QUAD
-	for (unsigned i = 0, b = 0; i < layer.length()-1; i++) {
-		const femlayer & l = layer[i];
-		while (b < stop.length() && stop[b] < l.bot)
-			b++;
-		if (i == 0 || i == 1) {
-			// The last boundary has no following depth level. Reading b+1
-			// here used spare (uninitialised) sset capacity and could turn
-			// the mesh expansion below into a practically infinite loop.
-			if (b + 1 < level.length())
-				level[b] = level[b+1];
-			stop.add(b,double(stop[b])-3); level.add(b,level[b]);
-		}
-		if (i == 2) {
-			stop.add(b+1,double(stop[b])+3); level.add(b+1,level[b-1]);
-		}
-	}
+	add_smoothing_stops(stop, level);
 #endif
 
 	// Now add the elements from below the tire, working outwards.
@@ -4402,6 +4431,13 @@ fem3d_build_and_solve(fem3d_model * model)
 		step++;
 	step /= 2; delta *= 2;
 
+	// A semi-infinite subgrade (bottom 0) would give a negative equivalent
+	// thickness: cut it at a fixed depth. 25x keeps the surface deflection within
+	// ~10% of the layered-elastic value at the default edge; deeper is slower.
+	femlayer & sub = layer[layer.length()-1];
+	if (double(sub.bot) <= double(sub.top))
+		sub.bot = double(sub.top) + MAX(25*double(sub.top), 25*rmax);
+
 	// Find the equivalent layer top and bottom.
 	for (unsigned i = 0; i < layer.length(); i++) {
 		double h = layer[i].bot - layer[i].top, he = h;
@@ -4469,34 +4505,10 @@ fem3d_build_and_solve(fem3d_model * model)
 		for (unsigned j = t; j < b; j++)
 			stop[j] = zmax - double(stop[b]-stop[j])*hl/hs;
 	}
-	// Don't overwrite zmax with layer.bot if it's 0 (semi-infinite layer)
-	if (double(layer[layer.length()-1].bot) > 0) {
-		zmax = layer[layer.length()-1].bot;
-	}
+	zmax = layer[layer.length()-1].bot;
 	stop[stop.length()-1] = zmax;
 
-#ifdef OPENPAVE_TEST_POISON_LEVEL_TAIL
-	// Regression-only: leave a known positive value in spare capacity.
-	// The original level[b+1] read turns this into an unbounded mesh loop.
-	level.add(INT_MAX);
-	level.remove(level.length() - 1);
-#endif
-
-	// Add 3mm thick layers to smooth stresses...
-	for (unsigned i = 0, b = 0; i < layer.length()-1; i++) {
-		const femlayer & l = layer[i];
-		while (b < stop.length() && stop[b] < l.bot)
-			b++;
-		if (i == 0 || i == 1) {
-			// At the final boundary there is no next level: retain this one.
-			if (b + 1 < level.length())
-				level[b] = level[b+1];
-			stop.add(b,double(stop[b])-3); level.add(b,level[b]);
-		}
-		if (i == 2) {
-			stop.add(b+1,double(stop[b])+3); level.add(b+1,level[b-1]);
-		}
-	}
+	add_smoothing_stops(stop, level);
 
 	// Now add the elements from below the tire, working outwards.
 	zi = 0;

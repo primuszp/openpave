@@ -30,8 +30,13 @@ fem3d_model * fem3d_create();
 void fem3d_destroy(fem3d_model * model);
 
 /* inputs */
+/* A last layer with thickness 0 is a semi-infinite subgrade; it is meshed
+   down to max(25 x depth of its top, 25 x largest load radius). */
 int fem3d_set_layers(fem3d_model * model, const fem3d_layer * layers, unsigned n_layers);
 int fem3d_set_loads(fem3d_model * model, const fem3d_load * loads, unsigned n_loads);
+/* Mesh and solver setters set every value and return 1 on invalid input
+   (delta >= 1/256, edge > 0, step >= 2, tol > 0, all finite). 0 no longer
+   means "keep the current value". */
 int fem3d_set_mesh_params(fem3d_model * model, double delta, double edge, unsigned step);
 int fem3d_set_solver_params(fem3d_model * model, double tol);
 
