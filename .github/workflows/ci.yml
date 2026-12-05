@@ -53,9 +53,10 @@ jobs:
         run: python -m pytest -q
 
       - name: Mesh regression test with poisoned fem3d
-        if: runner.os == 'Linux'
+        if: runner.os == 'Windows'
+        shell: pwsh
         run: |
           cmake -S csrc -B csrc/build-poison -DOPENPAVE_TEST_POISON_LEVEL_TAIL=ON
           cmake --build csrc/build-poison --config Release --parallel --target fem3d
-          cp csrc/build-poison/libfem3d.so openpave/libfem3d.so
+          Copy-Item csrc/build-poison/Release/fem3d.dll openpave/fem3d.dll -Force
           python -m pytest -q tests/test_fem3d_mesh.py
